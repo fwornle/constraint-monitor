@@ -185,43 +185,15 @@ class RealTimeConstraintEnforcer {
     return basename(process.cwd()) || 'unknown';
   }
 
-  shouldBlockViolation(violation, constraintOverride = null) {
+  /** Overrides are not decided here: the hook asks the host guard for a signed grant (guard-grants.js). */
+  shouldBlockViolation(violation) {
     const blockingLevels = this.config.enforcement?.blocking_levels || ['critical', 'error'];
-
-    // Check if this violation has a user-initiated override
-    if (constraintOverride) {
-      const overrideList = Array.isArray(constraintOverride)
-        ? constraintOverride
-        : [constraintOverride];
-
-      if (overrideList.includes(violation.constraint_id)) {
-        // Log the override for audit trail
-        logger.info(`🔓 CONSTRAINT OVERRIDE: User-initiated override for constraint '${violation.constraint_id}'`);
-        return false; // Don't block this violation
-      }
-    }
-
     return blockingLevels.includes(violation.severity);
   }
 
-  formatViolationMessage(violations, constraintOverride = null, { boxMode = false } = {}) {
-    const blockingViolations = violations.filter(v => this.shouldBlockViolation(v, constraintOverride));
-
-    // Check if any violations were overridden
-    const overriddenViolations = violations.filter(v => {
-      if (!constraintOverride) return false;
-      const overrideList = Array.isArray(constraintOverride) ? constraintOverride : [constraintOverride];
-      return overrideList.includes(v.constraint_id) && this.config.enforcement?.blocking_levels?.includes(v.severity);
-    });
-
-    if (blockingViolations.length === 0) {
-      // If we have overridden violations, log them for user awareness
-      if (overriddenViolations.length > 0) {
-        const overriddenIds = overriddenViolations.map(v => v.constraint_id).join(', ');
-        logger.info(`✅ Tool allowed with constraint override(s): ${overriddenIds}`);
-      }
-      return null; // No blocking violations
-    }
+  formatViolationMessage(violations) {
+    const blockingViolations = violations.filter(v => this.shouldBlockViolation(v));
+    if (blockingViolations.length === 0) return null;
 
     const lines = [
       '🚫 **CONSTRAINT VIOLATION DETECTED - EXECUTION BLOCKED**',
@@ -231,7 +203,7 @@ class RealTimeConstraintEnforcer {
     ];
 
     blockingViolations.forEach((violation, index) => {
-      // Include constraint_id in the message so users can easily request overrides
+      // The constraint_id is what an override is requested for
       const constraintId = violation.constraint_id ? ` [${violation.constraint_id}]` : '';
       lines.push(`**${index + 1}. ${violation.severity.toUpperCase()}${constraintId}: ${violation.message}**`);
       if (violation.suggestion) {
@@ -245,9 +217,7 @@ class RealTimeConstraintEnforcer {
       lines.push('');
     });
 
-    lines.push('Please modify your request to comply with these constraints and try again.');
-    // In the agent box only a signed grant overrides; the wrapper says how.
-    if (!boxMode) lines.push('To override a constraint, include in your prompt: OVERRIDE_CONSTRAINT: <constraint-id>');
+    lines.push('Change the call so it complies with what each rule is about, then try again.');
     lines.push('');
     lines.push('📊 View detailed constraint information: http://localhost:3030');
 
@@ -310,13 +280,11 @@ class RealTimeConstraintEnforcer {
       await this.logViolationsToStorage(checkResult.violations, { ...context, filePath: params.file_path }, 'tool_call');
     }
 
-    // Pass constraint override from context to violation formatting
-    const blockingMessage = this.formatViolationMessage(checkResult.violations || [], context.constraintOverride,
-      { boxMode: context.boxMode === true });
+    const blockingMessage = this.formatViolationMessage(checkResult.violations || []);
 
     if (blockingMessage) {
       const rules = (checkResult.violations || [])
-        .filter(v => this.shouldBlockViolation(v, context.constraintOverride))
+        .filter(v => this.shouldBlockViolation(v))
         .map(v => v.constraint_id);
       return {
         allowed: false,
@@ -393,7 +361,7 @@ export function getEnforcer() {
 /**
  * Pre-tool hook: called before any tool execution. Throws a
  * "CONSTRAINT VIOLATION" error to block — carrying the blocking rule ids in
- * `error.rules`, which the box looks up in signed grants; any other error
+ * `error.rules`, which the hook looks up in the guard's signed grants; any other error
  * propagates so the wrapper can fail closed instead of silently allowing the call.
  */
 export async function preToolHook(toolCall, context = {}) {

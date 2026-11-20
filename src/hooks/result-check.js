@@ -288,7 +288,7 @@ export async function rulesAddedBy({ enforcer, absPath, before, after, context =
     const res = await enforcer.checkConstraintsDirectly(`${text}\n${absPath}`, 'tool_call', {
       filePath: absPath, toolName: 'Write', activeSkills: context.activeSkills || {}, fileText: text,
     });
-    return (res.violations || []).filter((v) => enforcer.shouldBlockViolation(v, context.constraintOverride));
+    return (res.violations || []).filter((v) => enforcer.shouldBlockViolation(v));
   };
   const now = await judge(after);
   if (now.length === 0) return [];
@@ -325,8 +325,8 @@ function restore(root, dir, change) {
 
 /**
  * Judge every change since the base and undo the violating files.
- * `settleGrant(rules, absPath, content)` → { allow, message } (box: signed
- * grants), or null to undo without asking.
+ * `settleGrant(rules, absPath, content)` → { allow, message } (the host
+ * guard's signed grants), or null to undo without asking.
  * Returns [{ file, rules, violations, action, rejected, grantMessage }].
  */
 async function judgeChanges({ root, dir, base, cur, exclude, enforcer, context, settleGrant }) {

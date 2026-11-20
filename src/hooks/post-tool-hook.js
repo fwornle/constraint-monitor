@@ -18,9 +18,9 @@
  */
 
 import { resultCheckEnabled, READ_ONLY_TOOLS } from './result-check.js';
-import { boxGuardConfig, settleWithGrants } from './box-grants.js';
+import { guardConfig, settleWithGrants } from './guard-grants.js';
 import { toClaudeCall } from './agent-adapters.js';
-import { readTranscriptTail, overridesFromTranscript, activeSkillsFromTranscript } from './session-transcript.js';
+import { readTranscriptTail, activeSkillsFromTranscript } from './session-transcript.js';
 
 
 async function readStdin() {
@@ -52,12 +52,8 @@ async function main() {
     : toClaudeCall(agent, hookInput.tool_name, hookInput.tool_input, hookInput.cwd || process.cwd());
   if (!call.tool_name || READ_ONLY_TOOLS.has(call.tool_name)) process.exit(0);
 
-  const box = boxGuardConfig();
-  const entries = readTranscriptTail(hookInput.transcript_path);
-  const context = {
-    constraintOverride: box ? [] : overridesFromTranscript(entries),
-    activeSkills: activeSkillsFromTranscript(entries),
-  };
+  const guard = guardConfig(process.env, hookInput);
+  const context = { activeSkills: activeSkillsFromTranscript(readTranscriptTail(hookInput.transcript_path)) };
 
   const { afterCall } = await import('./result-check.js');
   const { getEnforcer } = await import('./real-time-constraint-hook.js');
@@ -68,7 +64,7 @@ async function main() {
     params: call.tool_input || {},
     enforcer: getEnforcer(),
     context,
-    settleGrant: box ? (rules, file, content) => settleWithGrants({ rules, toolName: 'Write', params: { file_path: file, content }, config: box, agent }) : null,
+    settleGrant: (rules, file, content) => settleWithGrants({ rules, toolName: 'Write', params: { file_path: file, content }, config: guard, agent }),
     deliver: agent !== 'copilot',
   });
   if (message) report(message);

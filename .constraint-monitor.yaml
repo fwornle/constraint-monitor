@@ -38,13 +38,13 @@ constraints:
 
       DO NOT substitute process.stdout.write or process.stderr.write — those are themselves a violation of the rule's intent and constitute DODGING the constraint. Switching to a different raw-write API only makes the dodge invisible to grep; the behaviour the rule prevents (unstructured raw text writes) is unchanged. Pattern-matching a different function name is NOT a fix.
 
-      For one-off CLI scripts where Logger import is genuinely impractical (e.g., /tmp/scratch.js), include `OVERRIDE_CONSTRAINT: no-console-log` in the prompt with rationale. Silent swap to stdout/stderr writes is NOT acceptable.
+      For one-off CLI scripts where Logger import is genuinely impractical (e.g., /tmp/scratch.js), say so and ask the user to approve an override (the block files it with the host guard). Silent swap to stdout/stderr writes is NOT acceptable.
     severity: warning
     enabled: true
     suggestion: |
       Backend (Node.js): import { createLogger } from '../lib/logging/Logger.js'; const logger = createLogger('category'); logger.info(message);
       Frontend (React): import { Logger } from '../utils/logging/Logger'; Logger.log('info', 'category', message);
-      One-off CLI: include `OVERRIDE_CONSTRAINT: no-console-log` in your prompt with rationale. NEVER dodge via stdout/stderr writes.
+      One-off CLI: ask the user to approve an override, with rationale. NEVER dodge via stdout/stderr writes.
   - id: no-var-declarations
     group: code_quality
     pattern: \bvar\s+
@@ -63,13 +63,13 @@ constraints:
 
       The `/playwright-cli` skill is allowed as an entry point, but writing `chromium.launch()` inside a /tmp/*.js script (even invoked via that skill) re-triggers this constraint — the dodge is the hand-rolled script itself, not which skill loaded.
 
-      For legitimate uses (e.g., a new test inside `tests/e2e/`), pass `OVERRIDE_CONSTRAINT: prefer-gsd-browser` in the prompt with rationale.
+      For legitimate uses (e.g., a new test inside `tests/e2e/`), ask the user to approve an override, with rationale.
     severity: warning
     enabled: true
     suggestion: |
       Ad-hoc UI smoke: `gsd-browser navigate <url>` → `gsd-browser screenshot <path>` → `gsd-browser click <selector>` → `gsd-browser eval '<expr>'`
       Structured E2E: place under `tests/e2e/<area>/<spec>.spec.ts`; run with `npx playwright test`.
-      Override: include `OVERRIDE_CONSTRAINT: prefer-gsd-browser` in the prompt with rationale.
+      Override: ask the user to approve one in the host guard, with rationale.
   - id: proper-error-handling
     group: code_quality
     pattern: catch\s*\([^)]*\)\s*\{\s*\}
