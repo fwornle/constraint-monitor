@@ -1,20 +1,17 @@
 /**
- * Session transcript reader for the PreToolUse hook.
+ * Session transcript reader for the hooks.
  *
- * Overrides and skill activations used to live in $TMPDIR state files keyed
- * by ppid. Any process running as the user — including the agent's own Bash
- * tool — could write those files, so an agent could grant itself an override
- * with one `echo`. The session transcript (`transcript_path` in the hook
- * input) is written by Claude Code itself and records WHO produced each
- * entry: a prompt the human typed carries `turnOrigin: "human"` and
- * `promptSource: "typed"`; tool results, sub-agent hand-backs and system
- * notifications carry other markers. Reading authority from there removes
- * the forgeable side channel.
+ * Skill activations used to live in $TMPDIR state files keyed by ppid. Any
+ * process running as the user — including the agent's own Bash tool — could
+ * write those files. The session transcript (`transcript_path` in the hook
+ * input) is written by the agent CLI itself and records WHO produced each
+ * entry: tool results, sub-agent hand-backs and system notifications are
+ * marked as such, so a skill tag quoted in them never counts.
  *
- * Residual (Phase 1 of .planning/guardrail-hardening.md): the transcript file
- * is still user-owned, so an agent can append a forged entry, and a prompt
- * typed via `tmux send-keys` is indistinguishable from the human's. Both need
- * a privilege boundary, not a better parser.
+ * The transcript decides NO override. It is user-owned, so an agent can
+ * append a forged "typed" entry, and a prompt sent with `tmux send-keys` is
+ * indistinguishable from the human's. Overrides are signed grants from the
+ * host guard (guard-grants.js).
  */
 
 import { openSync, readSync, fstatSync, closeSync } from 'fs';
@@ -26,8 +23,6 @@ import { openSync, readSync, fstatSync, closeSync } from 'fs';
 export const TAIL_BYTES = 8 * 1024 * 1024;
 
 export const SKILL_TTL_MS = 30 * 60 * 1000;
-
-const OVERRIDE_RE = /OVERRIDE_CONSTRAINT:\s*([a-zA-Z0-9_-]+)/g;
 
 /**
  * Parse the last `maxBytes` of a JSONL transcript. The first line of the
@@ -69,32 +64,6 @@ function userText(entry) {
   if (!Array.isArray(content)) return null;
   if (content.some((b) => b?.type === 'tool_result')) return null;
   return content.filter((b) => b?.type === 'text').map((b) => b.text || '').join('\n');
-}
-
-/** True only for a prompt the human typed into the session. */
-export function isHumanPrompt(entry) {
-  return (
-    entry?.type === 'user' &&
-    entry.isMeta !== true &&
-    entry.isSidechain !== true &&
-    entry.turnOrigin === 'human' &&
-    entry.promptSource === 'typed' &&
-    userText(entry) !== null
-  );
-}
-
-/**
- * Constraint ids the human overrode for the CURRENT turn: the
- * `OVERRIDE_CONSTRAINT: <id>` lines of the most recent human prompt. An
- * override lasts exactly one turn — the next prompt replaces it.
- */
-export function overridesFromTranscript(entries) {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (!isHumanPrompt(entries[i])) continue;
-    const text = userText(entries[i]);
-    return [...text.matchAll(OVERRIDE_RE)].map((m) => m[1]);
-  }
-  return [];
 }
 
 /**

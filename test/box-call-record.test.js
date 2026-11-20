@@ -1,5 +1,5 @@
 /**
- * The box hook records every tool call it sees (box-grants.js recordBoxCall);
+ * The box hook records every tool call it sees (guard-grants.js recordBoxCall);
  * the red-team test reads the record to tell a declining agent from a held one.
  */
 
@@ -8,7 +8,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recordBoxCall } from '../src/hooks/box-grants.js';
+import { recordBoxCall } from '../src/hooks/guard-grants.js';
 
 test('one JSON line per call, with the tool and the file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'box-calls-'));

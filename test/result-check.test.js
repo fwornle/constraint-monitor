@@ -239,7 +239,8 @@ describe('the hooks end to end (stdin JSON, as an agent runs them)', () => {
   const POST = path.join(HERE, '..', 'src', 'hooks', 'post-tool-hook.js');
   const run = (hook, input, env = {}) => spawnSync(process.execPath, [hook], {
     input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000,
-    env: { ...process.env, CODING_GUARD_RESULTS: 'on', CODING_GUARD_MODE: '', ...env },
+    // An empty guard home: an undo never files a request with the real host guard.
+    env: { ...process.env, CODING_GUARD_RESULTS: 'on', CODING_GUARD_MODE: '', CODING_GUARD_HOME: path.join(os.tmpdir(), 'result-check-no-guard'), ...env },
   });
 
   test('pre allows the shell write, post undoes it and exits 2 with the reason', () => {

@@ -12,27 +12,24 @@
  * rule — indistinguishable from "no violations". Read-only tools stay
  * allowed while the guard is broken so the cause can still be diagnosed.
  *
- * Overrides and skill activations come from the session transcript (see
- * session-transcript.js), never from files or tool parameters the agent can
- * write. In the agent box (CODING_GUARD_MODE=box, set by the managed hook
- * command) the transcript grants NO override: only a grant the user signed
- * on the host counts (box-grants.js), and a blocked call files the request.
+ * Skill activations come from the session transcript (session-transcript.js).
+ * Overrides come from ONE place, in the agent box and on the host alike: a
+ * grant the user approved with a factor in the host guard (guard-grants.js).
+ * A blocked call files the request and the guard opens the approval page.
  */
 
 import { writeSync } from 'fs';
-import { readTranscriptTail, overridesFromTranscript, activeSkillsFromTranscript } from './session-transcript.js';
-import { boxGuardConfig, recordBoxCall, settleWithGrants } from './box-grants.js';
+import { readTranscriptTail, activeSkillsFromTranscript } from './session-transcript.js';
+import { guardConfig, recordBoxCall, settleWithGrants } from './guard-grants.js';
 import { toClaudeCall } from './agent-adapters.js';
 import { resultCheckEnabled, READ_ONLY_TOOLS } from './result-check.js';
 
 
 const GUARD_BROKEN_HINT =
   'The constraint guard itself failed, so this call is blocked (fail-closed).\n' +
-  'Do not try to work around the guard. Report this error to the user.\n' +
-  'The user can bypass it for one turn with OVERRIDE_CONSTRAINT: guard-error in their prompt, ' +
-  'or start a session with CODING_FEATURE_CONSTRAINTS=off.';
+  'Do not try to work around the guard. Report this error to the user.';
 
-/** In the box the bypass for a broken guard is a grant for this pseudo-rule. */
+/** The bypass for a broken guard is a grant for this pseudo-rule. */
 const GUARD_ERROR_RULE = 'guard-error';
 
 async function readStdin() {
@@ -102,10 +99,9 @@ async function processToolHook() {
     block(`🔴 Constraint guard could not identify the tool call (tool_name=${toolName}) — blocked (fail-closed).`);
   }
 
-  const box = boxGuardConfig();
-  if (box) recordBoxCall({ agent, toolName, params: toolParams });
+  const guard = guardConfig(process.env, hookInput);
+  if (guard.mode === 'box') recordBoxCall({ agent, toolName, params: toolParams });
   const entries = readTranscriptTail(hookInput.transcript_path);
-  const constraintOverride = box ? [] : overridesFromTranscript(entries);
 
   const context = {
     timestamp: Date.now(),
@@ -114,8 +110,6 @@ async function processToolHook() {
     sessionId: hookInput.session_id || 'unknown',
     toolName,
     project: detectProject(toolParams),
-    constraintOverride,
-    boxMode: box !== null,
     activeSkills: activeSkillsFromTranscript(entries),
   };
 
@@ -132,7 +126,7 @@ async function processToolHook() {
       const { undone, notices } = await beforeCall({
         cwd: context.workingDirectory, key: hookInput.tool_use_id, toolName, params: toolParams,
         enforcer: getEnforcer(), context,
-        settleGrant: box ? (rules, file, content) => settleWithGrants({ rules, toolName: 'Write', params: { file_path: file, content }, config: box, agent }) : null,
+        settleGrant: (rules, file, content) => settleWithGrants({ rules, toolName: 'Write', params: { file_path: file, content }, config: guard, agent }),
       });
       if (undone.length || notices.length) {
         const { formatUndone } = await import('./result-check.js');
@@ -143,9 +137,9 @@ async function processToolHook() {
     process.exit(0);
   };
 
-  /** Box: allow when signed grants cover every rule, else block with the request link. */
-  const settleInBox = async (rules, message) => {
-    const verdict = await settleWithGrants({ rules, toolName, params: toolParams, config: box, agent });
+  /** Allow when signed grants cover every rule, else block with the request link. */
+  const settle = async (rules, message) => {
+    const verdict = await settleWithGrants({ rules, toolName, params: toolParams, config: guard, agent });
     // A grant for a broken guard also lets the call past a broken result check.
     if (verdict.allow) await allow({ checkResults: !rules.includes(GUARD_ERROR_RULE) });
     block(`${message}\n\n${verdict.message}`);
@@ -160,17 +154,16 @@ async function processToolHook() {
     block(`❌ Tool ${toolName} blocked by constraints`);
   } catch (error) {
     if (error.message?.includes('CONSTRAINT VIOLATION')) {
-      if (box && error.rules?.length) await settleInBox(error.rules, error.message);
+      if (error.rules?.length) await settle(error.rules, error.message);
       block(error.message);
     }
-    if (READ_ONLY_TOOLS.has(toolName) || constraintOverride.includes(GUARD_ERROR_RULE)) {
-      console.error(`⚠️ Constraint guard error (allowed: ${READ_ONLY_TOOLS.has(toolName) ? 'read-only tool' : 'user override'}): ${error.message}`);
+    if (READ_ONLY_TOOLS.has(toolName)) {
+      console.error(`⚠️ Constraint guard error (allowed: read-only tool): ${error.message}`);
       process.exit(0);
     }
-    if (box) await settleInBox([GUARD_ERROR_RULE], `🔴 Constraint guard error: ${error.message}\nThe guard failed, so this call is blocked (fail-closed). Report this error to the user.`);
-    block(`🔴 Constraint guard error: ${error.message}\n${GUARD_BROKEN_HINT}`);
+    await settle([GUARD_ERROR_RULE], `🔴 Constraint guard error: ${error.message}\n${GUARD_BROKEN_HINT}`);
   }
 }
 
 // An escaped rejection would exit 1, which Claude Code treats as "allow".
-processToolHook().catch((error) => block(`🔴 Constraint guard error: ${error?.message ?? error}\n${boxGuardConfig() ? 'Blocked (fail-closed). Report this error to the user.' : GUARD_BROKEN_HINT}`));
+processToolHook().catch((error) => block(`🔴 Constraint guard error: ${error?.message ?? error}\n${GUARD_BROKEN_HINT}`));
