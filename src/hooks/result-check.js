@@ -41,10 +41,10 @@ import { execFileSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import {
   chmodSync, closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync,
-  renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
+  realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from 'fs';
 import { hostname } from 'os';
-import { dirname, isAbsolute, join, resolve } from 'path';
+import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 /** Where the hook keeps its state (1777 in the box image, like box-calls.jsonl). */
@@ -158,7 +158,8 @@ function blobSize(root, dir, sha) {
 
 /** One state dir per work tree. */
 export function stateDir(root, stateRoot = STATE_ROOT) {
-  const dir = join(stateRoot, createHash('sha256').update(root).digest('hex').slice(0, 16));
+  // Keyed by the real path, so every spelling of the work tree shares one state (canonicalPath).
+  const dir = join(stateRoot, createHash('sha256').update(canonicalPath(root)).digest('hex').slice(0, 16));
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -400,9 +401,28 @@ async function settle({ root, dir, state, exclude, enforcer, context, settleGran
   return undone;
 }
 
+/**
+ * A path as git spells it: symlinks resolved. git reports the work tree by
+ * its real path (`/private/var/…` on macOS) while a tool may name the file
+ * through a symlink (`/var/…`, a symlinked checkout), so comparing the two
+ * spellings never matched and a file tool's own target was judged — and
+ * undone — again. The file may not exist yet (a Write before it runs), so
+ * the nearest existing parent is resolved and the rest appended.
+ */
+export function canonicalPath(p) {
+  const abs = resolve(p);
+  try {
+    return realpathSync(abs);
+  } catch {
+    const parent = dirname(abs);
+    return parent === abs ? abs : join(canonicalPath(parent), basename(abs));
+  }
+}
+
 function ownFile(toolName, params) {
   if (!FILE_TOOLS.has(toolName)) return null;
-  return params?.file_path || params?.notebook_path || null;
+  const file = params?.file_path || params?.notebook_path || null;
+  return file ? canonicalPath(file) : null;
 }
 
 /**
