@@ -22,7 +22,7 @@
  *   - A violating file is UNDONE: restored to its base content (a new file is
  *     removed). The rejected version is kept under the state dir. In the box a
  *     signed grant for the rule and file keeps it instead, and a missing grant
- *     files the request, as for a blocked call.
+ *     files a draft request, as for a blocked call.
  *   - The new state becomes the base. When no call is in flight any more the
  *     base is dropped, so what the user edits between turns is never judged.
  *
