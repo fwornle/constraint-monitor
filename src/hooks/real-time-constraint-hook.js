@@ -286,12 +286,20 @@ class RealTimeConstraintEnforcer {
       const rules = (checkResult.violations || [])
         .filter(v => this.shouldBlockViolation(v))
         .map(v => v.constraint_id);
+      // What each rule requires, in the rule's own words: the approval page
+      // shows it as the guard's fact next to the agent's explanation.
+      const ruleText = {};
+      for (const v of (checkResult.violations || []).filter(x => this.shouldBlockViolation(x))) {
+        if (!v.constraint_id || ruleText[v.constraint_id]) continue;
+        ruleText[v.constraint_id] = [v.message, v.suggestion && `Suggestion: ${v.suggestion}`].filter(Boolean).join('\n');
+      }
       return {
         allowed: false,
         reason: 'constraint_violation',
         message: blockingMessage,
         violations: checkResult.violations,
-        rules: [...new Set(rules)]
+        rules: [...new Set(rules)],
+        ruleText
       };
     }
 
@@ -369,6 +377,7 @@ export async function preToolHook(toolCall, context = {}) {
   if (!result.allowed) {
     const error = new Error(result.message);
     error.rules = result.rules;
+    error.ruleText = result.ruleText;
     throw error;
   }
   return { continue: true, compliance: result.compliance };
