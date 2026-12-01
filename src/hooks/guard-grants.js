@@ -5,8 +5,9 @@
  * coding-guard-daemon.mjs) holds a grant the user approved with one of their
  * factors (Touch ID, phone, security key, password), signed with a key the
  * agent never sees. This module verifies those grants with the PUBLIC key
- * and, when there is none, files the request the user approves in their
- * browser. There is no other override: nothing the agent or a prompt can say
+ * and, when there is none, files a draft request; once the agent explains it
+ * (`coding guard ask`), the user approves it in their browser. There is no
+ * other override: nothing the agent or a prompt can say
  * unblocks a rule.
  *
  * Two modes, one mechanism:
