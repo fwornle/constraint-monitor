@@ -157,9 +157,13 @@ export async function openGuard({ keysDir, mode = 'box', session = hostname(), f
       }
       return { uncovered, used };
     },
-    /** Ask the user. Returns the pending request (the daemon reuses an open one). */
-    async request({ rule, agent = 'claude', tool, file, excerpt, reason }) {
-      const { status, data } = await http('POST', '/requests', { rule, session, agent, tool, file, excerpt, reason });
+    /**
+     * File the request. Without the agent's explanation the daemon keeps it
+     * as a draft nobody is shown (`coding guard ask` turns it into a request
+     * for the user); it reuses an open one for the same rule + session + file.
+     */
+    async request({ rule, agent = 'claude', tool, file, excerpt, ruleText }) {
+      const { status, data } = await http('POST', '/requests', { rule, session, agent, tool, file, excerpt, ruleText });
       if (status === 201 || status === 200) return data.request;
       throw new GuardUnavailable(`host guard refused the override request (${status}: ${data.error ?? 'no detail'})`);
     },
@@ -167,11 +171,42 @@ export async function openGuard({ keysDir, mode = 'box', session = hostname(), f
 }
 
 /**
+ * What a blocked agent is told. Complying is the default; an exception goes
+ * to the user only with an explanation they can check, filed by the agent
+ * itself (`coding guard ask`) — a blocked call alone never opens a page.
+ */
+export function blockMessage(requests) {
+  const drafts = requests.filter((r) => r.status === 'draft');
+  const pending = requests.filter((r) => r.status !== 'draft');
+  const lines = [];
+  if (pending.length) {
+    lines.push('🔐 The user has been asked to approve an exception and has not decided yet:',
+      ...pending.map((r) => `   ${r.rule}: ${r.approve}`),
+      'Tell them the rule, your reason and the link, then wait. Repeat the same call once they approve.');
+  }
+  if (drafts.length) {
+    if (lines.length) lines.push('');
+    lines.push('🔐 Comply with the rule above and repeat the call — that is what almost every block needs',
+      '(e.g. invoke the skill the rule names, or change the content). Nobody has been asked anything.',
+      '',
+      'Only if following the rule is impossible or wrong for THIS call, ask the user for an exception:',
+      ...drafts.map((r) => `   coding guard ask ${r.id} --need "<what this call has to do>" --why "<why the rule cannot or should not be followed here>"`),
+      '--why must name a fact the user can check (an error message you got, a file or tool that is',
+      'missing, why the matched text is a false positive) — not an intention. The page shows it next to',
+      'the rule text and your content; a vague or untrue reason is denied. The command opens the page;',
+      'then tell the user the rule, your reason and the link, and wait for their approval.');
+  }
+  lines.push('Never reword, split, encode or relocate the content just so the pattern stops matching:',
+    'that is working around the rule, not complying with it.');
+  return lines.join('\n');
+}
+
+/**
  * The hook's whole decision for one blocked call, in the box and on the host:
  * { allow: true } or { allow: false, message } — the message is shown to the
  * agent, which must relay the approval link to the user.
  */
-export async function settleWithGrants({ rules, toolName, params, config, agent = 'claude', guardOptions = {} }) {
+export async function settleWithGrants({ rules, ruleText = {}, toolName, params, config, agent = 'claude', guardOptions = {} }) {
   const file = callFile(params);
   let guard;
   try {
@@ -181,22 +216,10 @@ export async function settleWithGrants({ rules, toolName, params, config, agent 
     const requests = [];
     for (const rule of uncovered) {
       requests.push(await guard.request({
-        rule, agent, tool: toolName, file, excerpt: callExcerpt(toolName, params), reason: params.description ?? null,
+        rule, agent, tool: toolName, file, excerpt: callExcerpt(toolName, params), ruleText: ruleText[rule] ?? null,
       }));
     }
-    return {
-      allow: false,
-      message: [
-        '🔐 Only the user can override this. Override requested (the page opens in their browser):',
-        ...requests.map((r) => `   ${r.rule}: ${r.approve}`),
-        'Either fix what the rule is about, or stop and tell the user which rule blocked you,',
-        'why you need the exception, and give them the link. They approve it with Touch ID,',
-        'phone, security key or password; then repeat the same call.',
-        'Never reword, split, encode or relocate the content just so the pattern stops matching:',
-        'that is working around the rule, not complying with it. If you think the rule is wrong',
-        'here (a false positive), say so and ask for the approval — do not route around it.',
-      ].join('\n'),
-    };
+    return { allow: false, message: blockMessage(requests) };
   } catch (err) {
     if (!(err instanceof GuardUnavailable)) throw err;
     return {

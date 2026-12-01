@@ -15,7 +15,8 @@
  * Skill activations come from the session transcript (session-transcript.js).
  * Overrides come from ONE place, in the agent box and on the host alike: a
  * grant the user approved with a factor in the host guard (guard-grants.js).
- * A blocked call files the request and the guard opens the approval page.
+ * A blocked call files a draft request; only once the agent explains it
+ * (`coding guard ask`) does the guard show the user the approval page.
  */
 
 import { writeSync } from 'fs';
@@ -138,8 +139,8 @@ async function processToolHook() {
   };
 
   /** Allow when signed grants cover every rule, else block with the request link. */
-  const settle = async (rules, message) => {
-    const verdict = await settleWithGrants({ rules, toolName, params: toolParams, config: guard, agent });
+  const settle = async (rules, message, ruleText = {}) => {
+    const verdict = await settleWithGrants({ rules, ruleText, toolName, params: toolParams, config: guard, agent });
     // A grant for a broken guard also lets the call past a broken result check.
     if (verdict.allow) await allow({ checkResults: !rules.includes(GUARD_ERROR_RULE) });
     block(`${message}\n\n${verdict.message}`);
@@ -154,14 +155,15 @@ async function processToolHook() {
     block(`❌ Tool ${toolName} blocked by constraints`);
   } catch (error) {
     if (error.message?.includes('CONSTRAINT VIOLATION')) {
-      if (error.rules?.length) await settle(error.rules, error.message);
+      if (error.rules?.length) await settle(error.rules, error.message, error.ruleText);
       block(error.message);
     }
     if (READ_ONLY_TOOLS.has(toolName)) {
       console.error(`⚠️ Constraint guard error (allowed: read-only tool): ${error.message}`);
       process.exit(0);
     }
-    await settle([GUARD_ERROR_RULE], `🔴 Constraint guard error: ${error.message}\n${GUARD_BROKEN_HINT}`);
+    await settle([GUARD_ERROR_RULE], `🔴 Constraint guard error: ${error.message}\n${GUARD_BROKEN_HINT}`,
+      { [GUARD_ERROR_RULE]: `The constraint guard itself failed: ${error.message}` });
   }
 }
 
