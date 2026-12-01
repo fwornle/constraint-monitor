@@ -165,6 +165,17 @@ describe('what is and is not attributed to the call', () => {
     assert.strictEqual(fs.readFileSync(file, 'utf8'), BAD);
   });
 
+  test('a file tool named through a symlinked path still shields its own target', { skip: process.platform === 'win32' }, async () => {
+    const ws = repo();
+    const link = path.join(TMP, `link-${path.basename(ws.root)}`);
+    fs.symlinkSync(ws.root, link);
+    const viaLink = path.join(link, 'NOTES.md');
+    // git names the work tree by its real path; the tool by the link.
+    await callRun({ ...ws, root: link }, () => fs.writeFileSync(viaLink, BAD), { tool: 'Write', params: { file_path: viaLink, content: BAD } });
+    assert.strictEqual(fs.readFileSync(path.join(ws.root, 'NOTES.md'), 'utf8'), BAD);
+    assert.strictEqual(stateDir(link, ws.stateRoot), stateDir(ws.root, ws.stateRoot), 'one state per work tree, whatever the spelling');
+  });
+
   test('a file tool does not shield OTHER files it did not name', async () => {
     const ws = repo();
     const file = path.join(ws.root, 'NOTES.md');
