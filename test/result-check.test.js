@@ -323,20 +323,27 @@ describe('the state lock survives a killed hook (2026-11-09)', () => {
     const ws = repo();
     const dir = stateDir(ws.root, ws.stateRoot);
     // Child: register a call (sets the base), change a file, then judge it with
-    // an enforcer that never answers — it holds the lock until killed.
+    // an enforcer that never answers — it holds the lock until killed. It says
+    // "judging" once it is stuck there: beforeCall takes the same lock with the
+    // same pid and releases it, so the lock file alone does not tell the two apart.
     const child = spawn(process.execPath, ['--input-type=module', '-e', `
       import fs from 'node:fs';
       import { beforeCall, afterCall } from ${JSON.stringify(new URL('../src/hooks/result-check.js', import.meta.url).href)};
-      const hang = { loadConfig: () => new Promise(() => { setInterval(() => {}, 1000); }) };
+      const hang = { loadConfig: () => { process.stdout.write('judging\\n'); return new Promise(() => { setInterval(() => {}, 1000); }); } };
       const a = { cwd: ${JSON.stringify(ws.root)}, key: 'c', toolName: 'Bash', params: { command: 'x' }, stateRoot: ${JSON.stringify(ws.stateRoot)} };
       await beforeCall({ ...a, enforcer: hang });
       fs.writeFileSync(${JSON.stringify(path.join(ws.root, 'new.md'))}, 'x');
       await afterCall({ ...a, enforcer: hang });
-    `], { stdio: 'ignore' });
+    `], { stdio: ['ignore', 'pipe', 'ignore'] });
     const lock = path.join(dir, 'lock');
-    for (let i = 0; i < 200 && !(fs.existsSync(lock) && fs.readFileSync(lock, 'utf8') === `${child.pid} ${host}`); i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    let out = '';
+    await new Promise((resolve) => {
+      const give = setTimeout(resolve, 10_000);
+      const done = () => { clearTimeout(give); resolve(); };
+      child.stdout.on('data', (d) => { out += d; if (out.includes('judging')) done(); });
+      child.once('exit', done);
+    });
+    assert.match(out, /judging/, 'the child reached the judge');
     assert.strictEqual(fs.readFileSync(lock, 'utf8'), `${child.pid} ${host}`, 'the child holds the lock and names itself');
     const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((r) => child.once('exit', r));
     child.kill('SIGKILL');
