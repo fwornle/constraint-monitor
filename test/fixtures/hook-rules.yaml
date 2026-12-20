@@ -1,0 +1,80 @@
+# The rules test/hook-adversarial.test.js judges against when this repo is not
+# checked out inside coding (where the hook finds coding's own
+# config/constraints/constraint-monitor.yaml). Copied from that file; whitelists dropped.
+constraint_groups:
+- id: code_quality
+  name: Code Quality Standards
+  description: Basic code quality and best practices
+  icon: 🔧
+  color: '#4CAF50'
+- id: security
+  name: Security Requirements
+  description: Security-focused constraints and vulnerability prevention
+  icon: 🔒
+  color: '#F44336'
+- id: documentation
+  name: Documentation Standards
+  description: Documentation format and organization requirements
+  icon: 📚
+  color: '#FF9800'
+constraints:
+- id: no-console-log
+  group: code_quality
+  pattern: console\.log
+  ast: console-log
+  message: Use Logger.log() instead of console.log for better log management
+  severity: error
+  enabled: true
+  file_pattern: \.(js|ts|jsx|tsx|mjs|cjs)$
+  tool_filter:
+  - Edit
+  - Write
+  - MultiEdit
+  suggestion: 'Replace with: Logger.log(''info'', ''category'', message)'
+- id: proper-error-handling
+  group: code_quality
+  pattern: catch\s*\([^)]*\)\s*\{\s*\}
+  ast: empty-catch
+  message: Empty catch blocks should be avoided
+  severity: error
+  enabled: true
+  suggestion: Add proper error handling or at minimum log the error
+- id: no-hardcoded-secrets
+  group: security
+  pattern: (?i)(api[_-]?key|access[_-]?key|private[_-]?key|password|passwd|secret|token)\s*[=:]\s*['"][^'"]{8,}['"]
+  message: Potential hardcoded secret detected
+  severity: critical
+  enabled: true
+  suggestion: Use environment variables or secure key management
+- id: no-eval-usage
+  group: security
+  pattern: \beval\s*\(
+  ast: eval
+  message: eval() usage detected - security risk
+  severity: critical
+  enabled: true
+  suggestion: Avoid eval() - use safer alternatives for dynamic code execution
+- id: documentation-style-skill-required
+  group: documentation
+  pattern: (?:```(?:plantuml|puml|mermaid)|@startuml)
+  message: 'CRITICAL: Creating diagrams requires documentation-style skill. You MUST invoke Skill tool with skill=''documentation-style''
+    BEFORE creating diagram files'
+  severity: error
+  enabled: true
+  applies_to: content
+  tool_filter:
+  - Edit
+  - Write
+  - MultiEdit
+  suggestion: 'STOP: Invoke the documentation-style skill first: Use Skill tool with parameter skill=''documentation-style''
+    to load proper workflow and standards'
+enforcement:
+  enabled: true
+  blocking_levels:
+  - critical
+  - error
+  warning_levels:
+  - warning
+  info_levels:
+  - info
+  fail_open: true

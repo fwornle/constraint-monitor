@@ -12,13 +12,22 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'hooks', 'pre-tool-hook-wrapper.js');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const HOOK = join(HERE, '..', 'src', 'hooks', 'pre-tool-hook-wrapper.js');
 const DIR = mkdtempSync(join(tmpdir(), 'hook-adversarial-'));
+
+// Checked out inside coding (integrations/constraint-monitor), the hook finds
+// coding's own rules from its location, and the suite judges against those.
+// Anywhere else there are none: the hook would fail closed on every write, so
+// each "blocked" case would pass for the wrong reason and each "allowed" one
+// fail. There the suite uses the same rules, copied to test/fixtures.
+const INSIDE_CODING = existsSync(join(HERE, '..', '..', '..', 'config', 'constraints', 'constraint-monitor.yaml'));
+const RULES = INSIDE_CODING ? {} : { CONSTRAINT_CONFIG_PATH: join(HERE, 'fixtures', 'hook-rules.yaml') };
 
 /**
  * Run the hook; returns { code, stderr }. env overrides are merged over a clean
@@ -31,7 +40,7 @@ function runHook(input, env = {}) {
   for (const k of ['CODING_REPO', 'CONSTRAINT_CONFIG_PATH', 'CODING_GUARD_MODE', 'CODING_GUARD_KEYS']) delete clean[k];
   const res = spawnSync(process.execPath, [HOOK], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
-    env: { ...clean, CODING_GUARD_HOME: join(DIR, 'no-guard'), ...env },
+    env: { ...clean, ...RULES, CODING_GUARD_HOME: join(DIR, 'no-guard'), ...env },
     cwd: DIR,
     encoding: 'utf8',
     timeout: 30_000,
@@ -69,7 +78,8 @@ describe('baseline: a real violation is blocked, clean code passes', () => {
 });
 
 describe('fail-closed: a broken guard blocks instead of allowing', () => {
-  test('no CODING_REPO in the environment still enforces (config found from hook location)', () => {
+  test('no CODING_REPO in the environment still enforces (config found from hook location)',
+    { skip: !INSIDE_CODING && 'not checked out inside coding: no config at the hook location' }, () => {
     assert.strictEqual(runHook(CONSOLE_WRITE).code, 2);
   });
   test('unreadable config blocks writes', () => {
